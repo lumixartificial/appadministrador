@@ -1380,7 +1380,6 @@ body.dark-mode #community-view .post-card { box-shadow: none; }
     <div id="toast-container"></div>
     
     <script type="module">
-        import { operationalDayKey, dailyAdminEntries } from "./daily-listings.mjs?v=20261209-listagem-todos";
         import { calculateLoanDetails } from "./loan-calculations.js?v=20261120-rotas-resilientes";
         import { calculateWeeklyLoanMetrics } from "./weekly-loan-metrics.mjs?v=20261028-1900";
         import { initializeApp } from "https://www.gstatic.com/firebasejs/9.15.0/firebase-app.js";
@@ -1570,15 +1569,6 @@ body.dark-mode #community-view .post-card { box-shadow: none; }
         
         let allCollectors = [];
         let allClients = [];
-        let listingsOperationalDay = operationalDayKey();
-        const refreshListingsDay = () => {
-            const day = operationalDayKey();
-            if (day === listingsOperationalDay) return;
-            listingsOperationalDay = day;
-            refreshDailyAdminList();
-        };
-        setInterval(refreshListingsDay, 30000);
-        document.addEventListener('visibilitychange', refreshListingsDay);
         let allExpenses = [];
         let globalSettings = {};
         let allCommunityPosts = [];
@@ -3198,18 +3188,83 @@ function extractCoords(input) {
         }
 
         
-        function renderDailyAdminClients(clients) {
+            function showCollectorDetails(collectorId) {
+            const detailView = document.getElementById('collectorDetailView');
+            const collector = allCollectors.find(c => c.id === collectorId);
+            
+            const t = translations[currentLang] || {}; 
+            
+            if (!collector) return;
+
+            // Manejo de navegación
+            const mapView = document.getElementById('map-view');
+            if (mapView && mapView.classList.contains('active')) {
+            } else {
+                document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
+                const dashboardNavItem = document.querySelector('.nav-item[data-view="dashboard"]');
+                if (dashboardNavItem) dashboardNavItem.classList.add('active');
+            }
+            
+            // FOTO DE PERFIL
+            const initial = (collector.name || 'C').charAt(0).toUpperCase();
+            const placeholderUrl = 'https://placehold.co/128x128/0f172a/FFFFFF?text=' + initial;
+            const photoUrl = collector.profilePictureUrl || placeholderUrl;
+
+            // LOGO WHATSAPP OFICIAL
+            const whatsappLogoUrl = "https://firebasestorage.googleapis.com/v0/b/lumix-financas-app.firebasestorage.app/o/LOGO%20WHATSAPP%20OFI.png?alt=media&token=e022ad51-a151-4812-bb3d-9be867dac891";
+
+            const isTrackingActive = collector.isRealtimeTrackingActive;
+            const lastSeenTime = formatTimestamp(collector.lastLocationUpdate);
+
+            const metrics = calculatedCollectorMetrics.get(collectorId) || {};
+            const {
+                capitalOnHand = 0, 
+                expectedToday = 0,
+                collectorTotalInsurance = 0, 
+                status = { textKey: 'inOrder', color: 'var(--accent-green)', icon: 'check-circle' },
+                totalClientsCount, activeClientsCount = 0, 
+                dailyCollected = 0, weeklyCollected = 0
+            } = metrics; 
+
+            // --- RECOLECTAR ALERTAS Y CALCULAR PRÉSTAMOS SEMANALES ---
+            let clientsWithAlerts = [];
+            
+            const clients = allClients.filter(c => c.collectorId === collectorId); 
+            clients.forEach(c => {
+                // Alertas
+                (c.loans || []).forEach((l, idx) => {
+                    if (l.status !== 'finished' && l.notes && l.notes.trim() !== '') {
+                        clientsWithAlerts.push({
+                            clientId: c.id, clientName: c.name, loanIndex: idx, note: l.notes
+                        });
+                    }
+                    
+                });
+            });
+            const weeklyMetrics = calculateWeeklyLoanMetrics(allClients, collectorId);
+            const weeklyLoansAmount = weeklyMetrics.loansAmount;
+            const weeklyInterestAmount = weeklyMetrics.interestAmount;
+            const weeklyLoansDetails = weeklyMetrics.details;
+
             // --- LISTA DE CLIENTES ---
             let clientsListHtml = '';
             if (clients.length > 0) {
-                const sortedClients = dailyAdminEntries(clients).map(({ client, loan, loanIndex }) => {
-                    const details = calculateLoanDetails(loan);
-                    return {
-                        client,
-                        displayLoan: { ...loan, status: details.status, originalIndex: loanIndex },
-                        activeLoansCount: (client.loans || []).filter(item => calculateLoanDetails(item).status !== 'finished').length
-                    };
+                const sortedClients = clients.map(client => {
+                    const loansWithStatus = (client.loans || []).map((loan, index) => {
+                        const details = calculateLoanDetails(loan);
+                        return { ...loan, status: details.status, lateDays: details.lateDays, overdueInstallments: details.overdueInstallments, originalIndex: index };
+                    });
+                    
+                    let displayLoan = loansWithStatus.find(l => l.status === 'late') || 
+                                      loansWithStatus.find(l => l.status === 'pending') || 
+                                      loansWithStatus.find(l => l.status === 'paid') || 
+                                      loansWithStatus[0];
+                    if (!displayLoan) displayLoan = { amount: 0, status: 'finished', lateDays: 0, originalIndex: 0 };
+
+                    const activeLoansCount = loansWithStatus.filter(l => l.status !== 'finished').length;
+                    return { client, displayLoan, activeLoansCount };
                 }).sort((a, b) => a.client.name.localeCompare(b.client.name));
+
                 clientsListHtml = sortedClients.map(({ client, displayLoan, activeLoansCount }) => {
                     const details = calculateLoanDetails(displayLoan); 
                     const statusKey = details.status;
@@ -3290,81 +3345,8 @@ function extractCoords(input) {
                         </div>`;
                 }).join('');
             } else {
-                clientsListHtml = '<p style="padding: 20px; text-align: center; color: var(--text-secondary);">Nenhum pagamento registrado no dia.</p>';
+                clientsListHtml = '<p style="padding: 20px; text-align: center; color: var(--text-secondary);">Nenhum cliente para este cobrador.</p>';
             }
-            return clientsListHtml || '<p style="padding: 20px; text-align: center; color: var(--text-secondary);">Nenhum pagamento registrado no dia.</p>';
-        }
-
-        function refreshDailyAdminList() {
-            const view = document.getElementById('collectorDetailView');
-            if (!view?.classList.contains('active')) return;
-            const collectorId = view.querySelector('#editCollectorBtn')?.dataset.collectorId;
-            const list = view.querySelector('#clients-list-container');
-            if (!collectorId || !list) return;
-            list.innerHTML = renderDailyAdminClients(allClients.filter(client => client.collectorId === collectorId));
-            lucide.createIcons({ nodes: list.querySelectorAll('[data-lucide]') });
-            view.querySelector('#client-list-search')?.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-
-            function showCollectorDetails(collectorId) {
-            const detailView = document.getElementById('collectorDetailView');
-            const collector = allCollectors.find(c => c.id === collectorId);
-            
-            const t = translations[currentLang] || {}; 
-            
-            if (!collector) return;
-
-            // Manejo de navegación
-            const mapView = document.getElementById('map-view');
-            if (mapView && mapView.classList.contains('active')) {
-            } else {
-                document.querySelectorAll('.nav-item').forEach(item => item.classList.remove('active'));
-                const dashboardNavItem = document.querySelector('.nav-item[data-view="dashboard"]');
-                if (dashboardNavItem) dashboardNavItem.classList.add('active');
-            }
-            
-            // FOTO DE PERFIL
-            const initial = (collector.name || 'C').charAt(0).toUpperCase();
-            const placeholderUrl = 'https://placehold.co/128x128/0f172a/FFFFFF?text=' + initial;
-            const photoUrl = collector.profilePictureUrl || placeholderUrl;
-
-            // LOGO WHATSAPP OFICIAL
-            const whatsappLogoUrl = "https://firebasestorage.googleapis.com/v0/b/lumix-financas-app.firebasestorage.app/o/LOGO%20WHATSAPP%20OFI.png?alt=media&token=e022ad51-a151-4812-bb3d-9be867dac891";
-
-            const isTrackingActive = collector.isRealtimeTrackingActive;
-            const lastSeenTime = formatTimestamp(collector.lastLocationUpdate);
-
-            const metrics = calculatedCollectorMetrics.get(collectorId) || {};
-            const {
-                capitalOnHand = 0, 
-                expectedToday = 0,
-                collectorTotalInsurance = 0, 
-                status = { textKey: 'inOrder', color: 'var(--accent-green)', icon: 'check-circle' },
-                totalClientsCount, activeClientsCount = 0, 
-                dailyCollected = 0, weeklyCollected = 0
-            } = metrics; 
-
-            // --- RECOLECTAR ALERTAS Y CALCULAR PRÉSTAMOS SEMANALES ---
-            let clientsWithAlerts = [];
-            
-            const clients = allClients.filter(c => c.collectorId === collectorId); 
-            clients.forEach(c => {
-                // Alertas
-                (c.loans || []).forEach((l, idx) => {
-                    if (l.status !== 'finished' && l.notes && l.notes.trim() !== '') {
-                        clientsWithAlerts.push({
-                            clientId: c.id, clientName: c.name, loanIndex: idx, note: l.notes
-                        });
-                    }
-                    
-                });
-            });
-            const weeklyMetrics = calculateWeeklyLoanMetrics(allClients, collectorId);
-            const weeklyLoansAmount = weeklyMetrics.loansAmount;
-            const weeklyInterestAmount = weeklyMetrics.interestAmount;
-            const weeklyLoansDetails = weeklyMetrics.details;
-
-            const clientsListHtml = renderDailyAdminClients(clients);
 
             const alertTitle = currentLang === 'es' ? 'ALERTAS / MENSAJES (App)' : (currentLang === 'en' ? 'ALERTS / MESSAGES' : 'ALERTAS / MENSAGENS (App)');
             const searchPlace = currentLang === 'es' ? 'Buscar alerta...' : (currentLang === 'en' ? 'Search alert...' : 'Buscar alerta...');
