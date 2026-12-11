@@ -3204,9 +3204,9 @@ function extractCoords(input) {
             const detailView = document.getElementById('collectorDetailView');
             const sameCollector = detailView.classList.contains('active') &&
                 detailView.querySelector('#editCollectorBtn')?.dataset.collectorId === collectorId;
-            const clientsFilter = sameCollector ? (detailView.querySelector('#admin-clients-filter')?.value || 'all') : 'all';
+            const clientsFilter = sameCollector ? (detailView.querySelector('#admin-clients-filters .filter-btn.active')?.dataset.adminClientsFilter || 'registry') : 'registry';
             const clientsSearch = sameCollector ? (detailView.querySelector('#client-list-search')?.value || '') : '';
-            const showRegistry = clientsFilter === 'registry' || clientsSearch.trim().length > 0;
+            const showRegistry = clientsFilter === 'registry';
             const collector = allCollectors.find(c => c.id === collectorId);
             
             const t = translations[currentLang] || {}; 
@@ -3638,11 +3638,10 @@ function extractCoords(input) {
                         <i class="icon" data-lucide="search" style="width: 18px; left: 12px; top: 50%; transform: translateY(-50%); position: absolute; color: var(--text-secondary);"></i>
                     </div>
                     
-                    <label for="admin-clients-filter">${currentLang === 'es' ? 'Listado' : (currentLang === 'en' ? 'Listing' : 'Listagem')}</label>
-                    <select id="admin-clients-filter" style="margin-bottom: 15px;">
-                        <option value="all" ${clientsFilter === 'all' ? 'selected' : ''}>${t.all || 'Todos'} — ${currentLang === 'es' ? 'pagos del día' : (currentLang === 'en' ? 'payments today' : 'pagamentos do dia')}</option>
-                        <option value="registry" ${clientsFilter === 'registry' ? 'selected' : ''}>${currentLang === 'es' ? 'Registro completo' : (currentLang === 'en' ? 'Full register' : 'Cadastro completo')}</option>
-                    </select>
+                    <div id="admin-clients-filters" class="filter-buttons" role="group" aria-label="${currentLang === 'es' ? 'Listado de clientes' : (currentLang === 'en' ? 'Client listing' : 'Listagem de clientes')}" style="margin-bottom: 15px; flex-wrap: wrap;">
+                        <button type="button" class="filter-btn ${clientsFilter === 'registry' ? 'active' : ''}" data-admin-clients-filter="registry" aria-pressed="${clientsFilter === 'registry'}">${currentLang === 'es' ? 'Registro completo' : (currentLang === 'en' ? 'Full register' : 'Cadastro completo')}</button>
+                        <button type="button" class="filter-btn ${clientsFilter === 'all' ? 'active' : ''}" data-admin-clients-filter="all" aria-pressed="${clientsFilter === 'all'}">${currentLang === 'es' ? 'Pagos del día' : (currentLang === 'en' ? 'Payments today' : 'Pagamentos do dia')}</button>
+                    </div>
                     <div class="item-list" id="clients-list-container">${clientsListHtml || `<p style="padding: 20px; text-align: center;">${currentLang === 'es' ? 'No hay pagos registrados hoy.' : (currentLang === 'en' ? 'No payments recorded today.' : 'Nenhum pagamento registrado no dia.')}</p>`}</div>
 
                     <section style="margin-top: 30px;">
@@ -3871,15 +3870,38 @@ function extractCoords(input) {
             
             detailView.classList.add('active');
             const clientSearchInput = detailView.querySelector('#client-list-search');
-            detailView.querySelector('#admin-clients-filter').addEventListener('change', () => showCollectorDetails(collectorId));
+            const refreshClientListing = (focusSelector, cursor = null) => {
+                const scrollTop = detailView.querySelector('.modal-content-wrapper')?.scrollTop || 0;
+                showCollectorDetails(collectorId);
+                const wrapper = detailView.querySelector('.modal-content-wrapper');
+                if (wrapper) wrapper.scrollTop = scrollTop;
+                const control = detailView.querySelector(focusSelector);
+                control?.focus({ preventScroll: true });
+                if (cursor !== null && control?.setSelectionRange) control.setSelectionRange(cursor, cursor);
+            };
+            detailView.querySelectorAll('#admin-clients-filters [data-admin-clients-filter]').forEach(button => {
+                button.addEventListener('click', () => {
+                    const selected = button.dataset.adminClientsFilter;
+                    detailView.querySelectorAll('#admin-clients-filters [data-admin-clients-filter]').forEach(item => {
+                        const active = item.dataset.adminClientsFilter === selected;
+                        item.classList.toggle('active', active);
+                        item.setAttribute('aria-pressed', String(active));
+                    });
+                    refreshClientListing(`[data-admin-clients-filter="${selected}"]`);
+                });
+            });
             if (clientSearchInput) {
                 clientSearchInput.value = clientsSearch;
                 clientSearchInput.addEventListener('input', (e) => {
                     const cursor = e.target.selectionStart;
-                    showCollectorDetails(collectorId);
-                    const input = detailView.querySelector('#client-list-search');
-                    input.focus();
-                    input.setSelectionRange(cursor, cursor);
+                    if (e.target.value.trim()) {
+                        detailView.querySelectorAll('#admin-clients-filters [data-admin-clients-filter]').forEach(button => {
+                            const active = button.dataset.adminClientsFilter === 'registry';
+                            button.classList.toggle('active', active);
+                            button.setAttribute('aria-pressed', String(active));
+                        });
+                    }
+                    refreshClientListing('#client-list-search', cursor);
                 });
             }
             detailView.querySelectorAll('.client-card').forEach(card => {
