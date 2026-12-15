@@ -1380,6 +1380,8 @@ body.dark-mode #community-view .post-card { box-shadow: none; }
     <div id="toast-container"></div>
     
     <script type="module">
+        import { openPhotoCropper, saveProfilePhoto, uploadProfilePhoto } from './profile-photo.mjs?v=20261211-fotos-1';
+        let pendingCompanyLogo = null;
         import { dailyAdminEntries, operationalDayKey } from "./daily-listings.mjs?v=20261210-listagem-completa";
         import { calculateLoanDetails } from "./loan-calculations.js?v=20261120-rotas-resilientes";
         import { calculateWeeklyLoanMetrics } from "./weekly-loan-metrics.mjs?v=20261028-1900";
@@ -4793,6 +4795,7 @@ async function sendNotificationToCollector(collectorId, title, body, type, icon 
 
 
         function renderMainLayout() {
+            pendingCompanyLogo = null;
             document.getElementById('app-container').innerHTML = `
                 <header class="main-header">
                     <div class="logo">
@@ -7861,12 +7864,10 @@ async function submitCollectorReport(collectorId) {
                 // Verifica existencia de inputs antes de leer .value
                 let logoUrl = globalSettings.companyLogo || '';
                 const logoInput = document.getElementById('settings-logo-input');
-                const logoFile = logoInput ? logoInput.files[0] : null;
+                const logoFile = pendingCompanyLogo;
                 
                 if (logoFile) {
-                    const storageRef = ref(storage, `companies/${currentCompanyId}/assets/companyLogo.jpg`);
-                    await uploadBytes(storageRef, logoFile);
-                    logoUrl = await getDownloadURL(storageRef);
+                    logoUrl = (await uploadProfilePhoto(logoFile, {storage, ref, uploadBytes, getDownloadURL, basePath: `companies/${currentCompanyId}/assets`})).url;
                 }
 
                 // Referencias seguras a los inputs
@@ -7878,6 +7879,7 @@ async function submitCollectorReport(collectorId) {
                     // Si el input existe, usa su valor. Si no, mantiene el valor actual guardado.
                     companyName: nameInput ? nameInput.value : (globalSettings.companyName || ''),
                     companyLogo: logoUrl,
+                    ...(logoFile ? { 'plan.companyLogo': logoUrl } : {}),
                     defaultInterest: interestInput ? parseFloat(interestInput.value) : (globalSettings.defaultInterest || 0),
                     requireGps: gpsInput ? gpsInput.checked : (globalSettings.requireGps || false),
                 };
@@ -7885,6 +7887,7 @@ async function submitCollectorReport(collectorId) {
                 await updateDoc(doc(db, 'companies', currentCompanyId), newSettings);
                 
                 globalSettings = { ...globalSettings, ...newSettings };
+                pendingCompanyLogo = null;
                 
                 // Actualizar UI si los elementos existen
                 const headerLogoText = document.getElementById('header-logo-text');
@@ -9099,6 +9102,7 @@ function updateAdminNotificationsView() {
 
             // Variables de control para borrar fotos
             let markProfileForRemoval = false;
+            let collectorProfileBlob = null;
             let markDocumentForRemoval = false;
 
             const modalTitleKey = isEditMode ? 'editCollector' : 'addNewCollector';
@@ -9288,11 +9292,11 @@ function updateAdminNotificationsView() {
             // --- LÓGICA DE FOTOS ---
             const updatePhotoUI = () => {
                 // Perfil
-                const hasProfile = (isEditMode && collector.profilePictureUrl && !markProfileForRemoval) || (profileInput.files && profileInput.files[0]);
+                const hasProfile = (isEditMode && collector.profilePictureUrl && !markProfileForRemoval) || collectorProfileBlob;
                 if (hasProfile) {
                     btnViewProfile.style.display = 'inline-flex';
                     btnRemoveProfile.style.display = 'inline-flex';
-                    if (profileInput.files && profileInput.files[0]) btnViewProfile.style.display = 'none'; 
+                    if (collectorProfileBlob) btnViewProfile.style.display = 'none'; 
                 } else {
                     btnViewProfile.style.display = 'none';
                     btnRemoveProfile.style.display = 'none';
@@ -9315,12 +9319,10 @@ function updateAdminNotificationsView() {
             // Listeners Fotos
             if (profileInput) {
                 profileInput.addEventListener('change', (e) => {
-                    const file = e.target.files[0];
-                    if (file) {
-                        profilePreview.src = URL.createObjectURL(file);
-                        markProfileForRemoval = false;
-                        updatePhotoUI();
-                    }
+                    const file = e.target.files?.[0]; e.target.value = '';
+                    if (file) showCropperModal(file, blob => { collectorProfileBlob = blob; markProfileForRemoval = false;
+                        const previewUrl = URL.createObjectURL(blob); profilePreview.src = previewUrl;
+                        profilePreview.addEventListener('load', () => URL.revokeObjectURL(previewUrl), { once: true }); updatePhotoUI(); });
                 });
             }
             if (documentInput) {
@@ -9334,7 +9336,7 @@ function updateAdminNotificationsView() {
                 });
             }
 
-            btnRemoveProfile.addEventListener('click', () => { markProfileForRemoval = true; profileInput.value = ''; updatePhotoUI(); });
+            btnRemoveProfile.addEventListener('click', () => { markProfileForRemoval = true; collectorProfileBlob = null; profileInput.value = ''; updatePhotoUI(); });
             btnRemoveDoc.addEventListener('click', () => { markDocumentForRemoval = true; documentInput.value = ''; updatePhotoUI(); });
 
             btnViewProfile.addEventListener('click', () => {
@@ -9467,7 +9469,7 @@ function updateAdminNotificationsView() {
                 lucide.createIcons({ nodes: [saveBtn.querySelector('i')] });
 
                 // 2. Captura de Datos Básicos
-                const profileFile = document.getElementById('collector-profile-pic')?.files[0];
+                const profileFile = collectorProfileBlob;
                 const documentFile = document.getElementById('collector-document-pic')?.files[0];
                 
                 let rawUsername = document.getElementById('collector-username').value.trim();
@@ -9498,9 +9500,7 @@ function updateAdminNotificationsView() {
                     if (markDocumentForRemoval) documentPicUrl = '';
 
                     if (profileFile && !deferNewSubadminUploads) {
-                        const profileStorageRef = ref(storage, `companies/${currentCompanyId}/collectors/${username}/profile.jpg`);
-                        await uploadBytes(profileStorageRef, profileFile);
-                        profilePicUrl = await getDownloadURL(profileStorageRef);
+                        profilePicUrl = (await uploadProfilePhoto(profileFile, {storage, ref, uploadBytes, getDownloadURL, basePath: `companies/${currentCompanyId}/collectors/${username}`})).url;
                     }
 
                     if (documentFile && !deferNewSubadminUploads) {
@@ -9606,9 +9606,7 @@ function updateAdminNotificationsView() {
                             // O vínculo exclusivo já existe; agora o Storage pode aceitar
                             // somente as imagens deste novo cobrador.
                             if (profileFile) {
-                                const profileStorageRef = ref(storage, `companies/${currentCompanyId}/collectors/${username}/profile.jpg`);
-                                await uploadBytes(profileStorageRef, profileFile);
-                                profilePicUrl = await getDownloadURL(profileStorageRef);
+                                profilePicUrl = (await uploadProfilePhoto(profileFile, {storage, ref, uploadBytes, getDownloadURL, basePath: `companies/${currentCompanyId}/collectors/${username}`})).url;
                             }
                             if (documentFile) {
                                 const documentStorageRef = ref(storage, `companies/${currentCompanyId}/collectors/${username}/document.jpg`);
@@ -10047,17 +10045,12 @@ function updateAdminNotificationsView() {
                         const profileStorageRef = ref(storage, `companies/${currentCompanyId}/clients/${clientId}/profile.jpg`);
                         try {
                             if (clientProfileBlob) {
-                                await uploadBytes(profileStorageRef, clientProfileBlob, { contentType: 'image/jpeg' });
-                                updatedData.profilePictureUrl = await getDownloadURL(profileStorageRef);
+                                updatedData.profilePictureUrl = (await uploadProfilePhoto(clientProfileBlob, {storage, ref, uploadBytes, getDownloadURL, basePath: `companies/${currentCompanyId}/clients/${clientId}`})).url;
                                 profilePictureChanged = true;
                             } else {
                                 updatedData.profilePictureUrl = '';
                                 profilePictureChanged = true;
-                                try {
-                                    await deleteObject(profileStorageRef);
-                                } catch (deleteError) {
-                                    if (deleteError?.code !== 'storage/object-not-found') console.warn('Não foi possível apagar o arquivo antigo da foto:', deleteError);
-                                }
+                                // Preserve prior photo objects; removal only clears the saved reference.
                             }
                         } catch (profileError) {
                             profilePictureWarning = true;
@@ -10082,7 +10075,7 @@ function updateAdminNotificationsView() {
                                 paymentFrequency: updatedData.paymentFrequency,
                                 paymentDays: updatedData.paymentDays,
                                 firstPaymentDate: updatedData.firstPaymentDate,
-                                 ...(profilePictureChanged ? { profilePictureUrl: updatedData.profilePictureUrl } : {}),
+                                 // Photo metadata is saved separately with its own restricted rule.
                             },
                             loan: {
                                 principalAmount: loanAmount,
@@ -10094,6 +10087,10 @@ function updateAdminNotificationsView() {
                                 firstPaymentDate: requiresFirstPaymentDate ? selectedFirstPaymentDateValue : null,
                             },
                         });
+                        if (profilePictureChanged) {
+                            try { await updateDoc(doc(db, 'companies', currentCompanyId, 'clients', clientId), { profilePictureUrl: updatedData.profilePictureUrl, profilePictureUpdatedAt: serverTimestamp(), profilePictureUpdatedBy: auth.currentUser.uid }); }
+                            catch (photoError) { profilePictureWarning = true; console.error('Dados salvos; foto não atualizada:', photoError); }
+                        }
                     } else {
                         await updateDoc(doc(db, 'companies', currentCompanyId, "clients", clientId), updatedData);
                     }
@@ -10178,87 +10175,19 @@ let clientImpactoNeto = 0;
 
 
 
-        async function showCropperModal(file, onCropped = handleProfilePictureChange) {
-            try {
-                await ensureFeatureAssets('cropper');
-            } catch (error) {
-                console.error('Erro ao carregar o editor de imagem:', error);
-                showToast('Nao foi possivel abrir o editor de imagem. Tente novamente.', true);
-                return;
-            }
-            const cropperModal = document.getElementById('cropperModal');
-            cropperModal.innerHTML = `
-                <header class="modal-header">
-                    <button id="closeCropperModal"><i data-lucide="x"></i></button>
-                    <span class="modal-title">Recortar Imagem</span>
-                </header>
-                <div class="modal-content-wrapper">
-                    <div id="cropper-container" class="container">
-                        <img id="cropper-image">
-                    </div>
-                </div>
-                <div class="action-buttons">
-                    <button class="btn-secondary" id="cancelCropBtn"><i data-lucide="x-circle"></i> Cancelar</button>
-                    <button class="btn-primary" id="confirmCropBtn"><i data-lucide="check-circle"></i> Confirmar</button>
-                </div>
-            `;
-            cropperModal.classList.add('active');
-            lucide.createIcons({nodes: cropperModal.querySelectorAll('[data-lucide]')});
-
-            const image = document.getElementById('cropper-image');
-            const reader = new FileReader();
-            let cropper;
-
-            reader.onload = (e) => {
-                image.src = e.target.result;
-                cropper = new Cropper(image, { aspectRatio: 1, viewMode: 1, background: false });
-            };
-            reader.readAsDataURL(file);
-
-            document.getElementById('closeCropperModal').addEventListener('click', () => cropperModal.classList.remove('active'));
-            document.getElementById('cancelCropBtn').addEventListener('click', () => cropperModal.classList.remove('active'));
-            document.getElementById('confirmCropBtn').addEventListener('click', () => {
-                cropper.getCroppedCanvas({ width: 256, height: 256, imageSmoothingQuality: 'high' }).toBlob((blob) => {
-                    onCropped(blob);
-                    cropperModal.classList.remove('active');
-                }, 'image/jpeg', 0.86);
-            });
+        function showCropperModal(file, onCropped = handleProfilePictureChange) {
+            return openPhotoCropper(file, { modal: document.getElementById('cropperModal'), onCropped: onCropped, toast: showToast, lang: currentLang, quality: .86, useHistory: false, loadAssets: () => ensureFeatureAssets('cropper') });
         }
 
         async function handleProfilePictureChange(blob) {
             if (!blob) return;
-            const profileImageView = document.getElementById('profile-view-img');
-            const headerImageView = document.querySelector('.profile img');
-
-            const localUrl = URL.createObjectURL(blob);
-            profileImageView.src = localUrl;
-            headerImageView.src = localUrl;
-            
-            try {
-                // --- [INICIO MIGRACIÓN A FIREBASE STORAGE] ---
-                // 1. Define la ruta (sobrescribirá el logo anterior)
-                // Ruta: companies/{ID_EMPRESA}/assets/companyLogo.jpg
-                const storageRef = ref(storage, `companies/${currentCompanyId}/assets/companyLogo.jpg`);
-                console.log(`[ADMIN-APP] Subiendo nueva foto de perfil/logo a: ${storageRef.fullPath}`);
-
-                // 2. Sube el blob (imagen recortada)
-                await uploadBytes(storageRef, blob);
-                
-                // 3. Obtiene la URL de descarga
-                const downloadURL = await getDownloadURL(storageRef);
-                console.log(`[ADMIN-APP] Foto subida. URL: ${downloadURL}`);
-                // --- [FIN MIGRACIÓN A FIREBASE STORAGE] ---
-
-                // 4. Guarda la nueva URL en el documento de la empresa
-                await updateDoc(doc(db, 'companies', currentCompanyId), { 
-                    'plan.companyLogo': downloadURL 
-                });
-                showToast('Foto de perfil atualizada!');
-
-            } catch (error) {
-                console.error("Erro ao atualizar foto de perfil: ", error);
-                showToast('Falha ao atualizar a foto de perfil.', true);
-            }
+            if (!auth.currentUser || !currentCompanyId) { showToast('Sessão indisponível. Entre novamente antes de trocar a foto.', true); return; }
+            return saveProfilePhoto(blob, { storage, ref, uploadBytes, getDownloadURL, basePath: `companies/${currentCompanyId}/assets`,
+                write: url => updateDoc(doc(db, 'companies', currentCompanyId), { 'plan.companyLogo': url, companyLogo: url }),
+                images: [document.getElementById('profile-view-img'), document.querySelector('.profile img')],
+                toast: showToast, lang: currentLang,
+                onSuccess: url => { currentAdmin.profilePic = url; if (currentCompanyData?.plan) currentCompanyData.plan.companyLogo = url; }
+            });
         }
         
         function applyLanguage(lang) {
@@ -10571,17 +10500,9 @@ function setupEventListeners() {
             });
 
             document.body.addEventListener('change', e => {
-                if (e.target.id === 'admin-profile-pic-input') { const file = e.target.files[0]; if (file) showCropperModal(file); }
+                if (e.target.id === 'admin-profile-pic-input') { const file = e.target.files?.[0]; e.target.value = ''; if (file) showCropperModal(file); }
                 if (e.target.id === 'report-collector-filter') updateReportsView();
-                if (e.target.id === 'settings-logo-input') {
-                    const file = e.target.files[0];
-                    if (file) {
-                        const reader = new FileReader();
-                        reader.onload = (e) => { document.getElementById('settings-logo-preview').src = e.target.result; };
-                        reader.readAsDataURL(file);
-                        document.getElementById('save-settings-btn').disabled = false;
-                    }
-                }
+                if (e.target.id === 'settings-logo-input') { const file = e.target.files?.[0]; e.target.value = ''; if (file) showCropperModal(file, blob => { pendingCompanyLogo = blob; const preview = document.getElementById('settings-logo-preview'); if (preview) { const url = URL.createObjectURL(blob); preview.src = url; preview.addEventListener('load', () => URL.revokeObjectURL(url), {once:true}); preview.title = 'Aguardando salvar alterações'; } }); }
                 if (e.target.id === 'post-image-input' && e.target.files && e.target.files[0]) {
                     const preview = document.getElementById('post-image-preview');
                     preview.src = URL.createObjectURL(e.target.files[0]);
