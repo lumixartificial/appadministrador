@@ -8323,7 +8323,7 @@ async function submitCollectorReport(collectorId) {
             const docsHtml = (client.documents && client.documents.length > 0) ? `
                 <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; margin-top: 10px;">
                     ${client.documents.map(doc => {
-                        const isImage = doc.name.toLowerCase().match(/\.(jpeg|jpg|gif|png|webp)$/) || doc.url.includes('alt=media');
+                        const isImage = doc.name.toLowerCase().match(/\.(jpeg|jpg|gif|png|webp)$/);
                         return `
                             <div class="kpi-card doc-preview-trigger" data-doc-url="${doc.url}" data-doc-name="${doc.name}" style="padding: 10px; height: 100%; display: flex; flex-direction: column; align-items: center; text-align: center; border-left: 4px solid var(--text-secondary); border-right: 4px solid var(--text-secondary); transition: transform 0.2s; cursor: pointer;">
                                 <div style="width: 100%; height: 80px; background-color: var(--bg); border-radius: 6px; margin-bottom: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden;">
@@ -8598,7 +8598,7 @@ async function submitCollectorReport(collectorId) {
                 trigger.addEventListener('click', () => {
                     const url = trigger.dataset.docUrl;
                     const name = trigger.dataset.docName;
-                    const isImage = name.toLowerCase().match(/\.(jpeg|jpg|gif|png|webp)$/) || url.includes('alt=media');
+                    const isImage = name.toLowerCase().match(/\.(jpeg|jpg|gif|png|webp)$/);
                     if (isImage) {
                         let viewer = document.getElementById('image-viewer-overlay');
                         if (!viewer) {
